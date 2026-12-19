@@ -1,0 +1,484 @@
+openapi: 3.1.0
+info:
+  title: Forge Conformance Suite API
+  version: 1.0.0
+  description: Suite API covering the patterns required by conformance/RFC.md.
+servers:
+  - url: https://api.example.com
+security:
+  - bearerAuth: []
+paths:
+  /health:
+    get:
+      operationId: health
+      summary: Root method with bearer auth and no parameters.
+      responses:
+        "200":
+          description: Service health status.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthStatus"
+
+  /orgs/{org_id}/projects:
+    post:
+      operationId: projects.create
+      summary: Create a project with rich scalar formats.
+      parameters:
+        - name: org_id
+          in: path
+          required: true
+          x-fern-sdk-variable: orgId
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ProjectCreate"
+      responses:
+        "201":
+          description: Created project.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Project"
+
+  /orgs/{org_id}/projects/{project_id}:
+    get:
+      operationId: projects.get
+      summary: Fetch a project; covers declared errors, 4XX range, undeclared status, unknown properties.
+      parameters:
+        - name: org_id
+          in: path
+          required: true
+          x-fern-sdk-variable: orgId
+          schema:
+            type: string
+        - name: project_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Project found.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Project"
+        "404":
+          description: Project not found.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NotFoundError"
+        "4XX":
+          description: Other client error.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ClientError"
+
+    patch:
+      operationId: projects.update
+      summary: Update a project; covers path, query, header, body, and colliding parameter/body name.
+      parameters:
+        - name: org_id
+          in: path
+          required: true
+          x-fern-sdk-variable: orgId
+          schema:
+            type: string
+        - name: project_id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: tag
+          in: query
+          required: false
+          schema:
+            type: array
+            items:
+              type: string
+        - name: filter[status]
+          in: query
+          required: false
+          x-forge-parameter-name: filterStatus
+          schema:
+            type: string
+        - name: mode
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: X-Idempotency-Key
+          in: header
+          required: false
+          x-forge-parameter-name: idempotencyKey
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ProjectPatch"
+      responses:
+        "200":
+          description: Updated project.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Project"
+
+    delete:
+      operationId: projects.delete
+      summary: Delete a project with a 204 no-body response.
+      parameters:
+        - name: org_id
+          in: path
+          required: true
+          x-fern-sdk-variable: orgId
+          schema:
+            type: string
+        - name: project_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "204":
+          description: Project deleted.
+
+  /orgs/{org_id}/projects/{project_id}/archive:
+    post:
+      operationId: projects.archive
+      summary: Archive a project (method and subgroup share the name "archive").
+      parameters:
+        - name: org_id
+          in: path
+          required: true
+          x-fern-sdk-variable: orgId
+          schema:
+            type: string
+        - name: project_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Project archived.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ArchiveState"
+
+  /orgs/{org_id}/projects/{project_id}/archive/restore:
+    post:
+      operationId: projects.archive.restore
+      summary: Restore an archived project (subgroup on a method).
+      parameters:
+        - name: org_id
+          in: path
+          required: true
+          x-fern-sdk-variable: orgId
+          schema:
+            type: string
+        - name: project_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Project restored.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ArchiveState"
+
+  /orgs/{org_id}/projects/{project_id}/members:
+    put:
+      operationId: projects.members.replace
+      summary: Replace project members with array body and two distinct success response shapes.
+      parameters:
+        - name: org_id
+          in: path
+          required: true
+          x-fern-sdk-variable: orgId
+          schema:
+            type: string
+        - name: project_id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: array
+              items:
+                $ref: "#/components/schemas/Member"
+      responses:
+        "200":
+          description: Existing members updated.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MembersUpdated"
+        "201":
+          description: Members created.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MembersCreated"
+
+  /zones/{zone_id}/dns-records/{record_id}:
+    post:
+      operationId: dns-records.getByID
+      summary: Fetch a DNS record using kebab-case group, acronym method, and rich schemas.
+      parameters:
+        - name: zone_id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: record_id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DnsRecordLookup"
+      responses:
+        "200":
+          description: DNS record details.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DnsRecord"
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+  schemas:
+    HealthStatus:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+
+    ProjectCreate:
+      type: object
+      required: [display_name]
+      properties:
+        display_name:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        launch_date:
+          type: string
+          format: date
+        quota_bytes:
+          type: integer
+          format: int64
+        checksum:
+          type: string
+          format: byte
+
+    ProjectPatch:
+      type: object
+      properties:
+        display_name:
+          type: string
+        mode:
+          type: string
+        note:
+          type: string
+
+    Project:
+      type: object
+      required: [id, display_name]
+      properties:
+        id:
+          type: string
+        display_name:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        launch_date:
+          type: string
+          format: date
+        quota_bytes:
+          type: integer
+          format: int64
+        checksum:
+          type: string
+          format: byte
+        mode:
+          type: string
+        note:
+          type: string
+
+    ArchiveState:
+      type: object
+      required: [id, archived]
+      properties:
+        id:
+          type: string
+        archived:
+          type: boolean
+
+    Member:
+      type: object
+      required: [user_id, role]
+      properties:
+        user_id:
+          type: string
+        role:
+          type: string
+          enum: [owner, editor, viewer]
+
+    MembersUpdated:
+      type: object
+      required: [updated_count]
+      properties:
+        updated_count:
+          type: integer
+
+    MembersCreated:
+      type: object
+      required: [created_count, member_ids]
+      properties:
+        created_count:
+          type: integer
+        member_ids:
+          type: array
+          items:
+            type: string
+
+    NotFoundError:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        resource_id:
+          type: string
+
+    ClientError:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        request_id:
+          type: string
+
+    DnsRecordType:
+      type: string
+      enum: [A, AAAA, CNAME, TXT]
+
+    DnsRecordBase:
+      type: object
+      required: [id, name, record_type, ttl, proxied]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        record_type:
+          $ref: "#/components/schemas/DnsRecordType"
+        ttl:
+          type: integer
+        priority:
+          type: number
+        proxied:
+          type: boolean
+        comment:
+          type: ["string", "null"]
+        tags:
+          type: object
+          additionalProperties:
+            type: string
+
+    DnsTargetIp:
+      type: object
+      required: [kind, address]
+      properties:
+        kind:
+          type: string
+          enum: [ip]
+        address:
+          type: string
+
+    DnsTargetHost:
+      type: object
+      required: [kind, hostname]
+      properties:
+        kind:
+          type: string
+          enum: [host]
+        hostname:
+          type: string
+
+    DnsNode:
+      type: object
+      required: [label]
+      properties:
+        label:
+          type: string
+        next:
+          oneOf:
+            - $ref: "#/components/schemas/DnsNode"
+            - type: "null"
+
+    DnsRecordLookup:
+      type: object
+      properties:
+        include_tree:
+          type: boolean
+        filter_tags:
+          type: object
+          additionalProperties:
+            type: string
+        target_hint:
+          anyOf:
+            - type: string
+            - type: integer
+
+    DnsRecord:
+      allOf:
+        - $ref: "#/components/schemas/DnsRecordBase"
+        - type: object
+          required: [target]
+          properties:
+            target:
+              oneOf:
+                - $ref: "#/components/schemas/DnsTargetIp"
+                - $ref: "#/components/schemas/DnsTargetHost"
+            tree:
+              $ref: "#/components/schemas/DnsNode"
+            fallback:
+              anyOf:
+                - type: string
+                - type: integer

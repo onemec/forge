@@ -1,0 +1,5 @@
+# request.query["filter[status]"]: missing (expected "active")
+special-character query parameter is sent on the wire
+
+# request.headers["X-Idempotency-Key"]: missing (expected "idem-123")
+header parameter is sent on the wire
