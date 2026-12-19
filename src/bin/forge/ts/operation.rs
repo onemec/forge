@@ -1,10 +1,10 @@
 //! The operation of a method, which the runtime sends
 //! (specs/12-runtime-library.md).
 
+use forge::Method;
 use forge::ts::{File, frag, join, p};
-use forge::{Location, Method};
 
-use super::client::{Param, Request, operation_ident, response};
+use super::client::{Param, ParamLocation, Request, operation_ident, response};
 use super::codec::{codec, members_codec};
 use super::runtime;
 use super::types::{js_string, key};
@@ -25,12 +25,19 @@ pub(super) fn operation(f: &mut File, m: Method<'_>, request: &Request<'_>) {
         p!(f, "route: ", js_string(&route(m, &request.params)), ",");
         let mut query = Vec::new();
         let mut joined = Vec::new();
+        let mut headers = Vec::new();
         for param in &request.params {
-            if let Location::Query { exploded } = param.location {
-                query.push(format!("{}: {}", key(&param.name), js_string(param.field.wire_name())));
-                if !exploded {
-                    joined.push(js_string(&param.name));
+            match param.location {
+                ParamLocation::Query { exploded } => {
+                    query.push(format!("{}: {}", key(&param.name), js_string(param.field.wire_name())));
+                    if !exploded {
+                        joined.push(js_string(&param.name));
+                    }
                 }
+                ParamLocation::Header => {
+                    headers.push(format!("{}: {}", key(&param.name), js_string(param.field.wire_name())));
+                }
+                ParamLocation::Path => {}
             }
         }
         if !query.is_empty() {
@@ -38,6 +45,9 @@ pub(super) fn operation(f: &mut File, m: Method<'_>, request: &Request<'_>) {
         }
         if !joined.is_empty() {
             p!(f, "joined: [", join(", ", joined), "],");
+        }
+        if !headers.is_empty() {
+            p!(f, "headers: { ", join(", ", headers), " },");
         }
         if let Some(body) = &request.body {
             if request.flat {
@@ -100,7 +110,7 @@ fn error_codecs(f: &mut File, m: Method<'_>) {
 fn route(m: Method<'_>, params: &[Param<'_>]) -> String {
     let mut path = m.path().to_owned();
     for param in params {
-        if param.location == Location::Path {
+        if param.location == ParamLocation::Path {
             let wire = format!("{{{}}}", param.field.wire_name());
             path = path.replace(&wire, &format!("{{{}}}", param.name));
         }

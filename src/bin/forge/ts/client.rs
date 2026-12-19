@@ -9,9 +9,7 @@ use forge::{Field, Group, Location, Method, Model, Type};
 
 use super::models::print_fields;
 use super::operation::operation;
-use super::types::{
-    Prec, all_optional, alternatives, doc, has_fields, identifier, js_string, key, object_like, typ, valid_name,
-};
+use super::types::{Prec, all_optional, alternatives, doc, has_fields, identifier, js_string, key, object_like, typ};
 use super::{request_options, runtime};
 
 /// Returns the client.ts of `group`: its ClientOptions and Client,
@@ -344,7 +342,7 @@ pub(super) fn response(m: Method<'_>) -> (Vec<Type<'_>>, bool) {
 /// The request of a method: its parameters that have a field, and its JSON
 /// body.
 pub(crate) struct Request<'f> {
-    /// The parameters, path parameters first.
+    /// The parameters, path parameters first, then query, then header.
     pub(super) params: Vec<Param<'f>>,
     pub(super) body: Option<Body<'f>>,
     /// Whether the body's fields sit next to the parameters, rather than in
@@ -352,11 +350,19 @@ pub(crate) struct Request<'f> {
     pub(super) flat: bool,
 }
 
+/// Where a parameter of a method is sent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ParamLocation {
+    Path,
+    Query { exploded: bool },
+    Header,
+}
+
 /// A parameter of a method, and the name of its field in the request.
 pub(super) struct Param<'f> {
     pub(super) field: Field<'f>,
     pub(super) name: String,
-    pub(super) location: Location,
+    pub(super) location: ParamLocation,
 }
 
 /// The JSON request body of a method.
@@ -368,10 +374,10 @@ pub(super) struct Body<'f> {
 }
 
 impl<'f> Request<'f> {
-    /// Returns the request of `m`, as [`Method::request`] lays it out. A
-    /// query parameter whose name is not valid has no field, and one named
-    /// like another parameter gets a `$`. A parameter named `body` next to a
-    /// body that is not flat gets a `$` too.
+    /// Returns the request of `m`, as [`Method::request`] and
+    /// [`Method::headers`] lay it out. A parameter whose name is empty has no
+    /// field, and one named like another parameter gets a `$`. A parameter
+    /// named `body` next to a body that is not flat gets a `$` too.
     pub(crate) fn new(m: Method<'f>) -> Request<'f> {
         let request = m.request();
         let object = match request {
@@ -382,11 +388,24 @@ impl<'f> Request<'f> {
             },
             _ => None,
         };
-        let located: Vec<(Field<'f>, Location)> = object
+        let mut located: Vec<(Field<'f>, ParamLocation)> = object
             .into_iter()
             .flat_map(|object| object.fields())
-            .filter_map(|field| Some((field, m.location(field)?)))
+            .filter_map(|field| {
+                let location = match m.location(field)? {
+                    Location::Path => ParamLocation::Path,
+                    Location::Query { exploded } => ParamLocation::Query { exploded },
+                };
+                Some((field, location))
+            })
             .collect();
+        let has_request_params = !located.is_empty();
+        located.extend(
+            m.headers()
+                .into_iter()
+                .flat_map(|headers| headers.fields())
+                .map(|field| (field, ParamLocation::Header)),
+        );
 
         let body = m.body().and_then(|body| {
             let content = body.json()?;
@@ -399,14 +418,14 @@ impl<'f> Request<'f> {
         });
         let flat = match &body {
             None => false,
-            Some(body) if located.is_empty() => object_like(body.ty, &mut HashSet::new()),
+            Some(body) if !has_request_params => object_like(body.ty, &mut HashSet::new()),
             Some(_) => matches!(request, Some(Type::Intersection(_))),
         };
 
         let mut taken = HashSet::new();
         let mut params = Vec::new();
         for (field, location) in located {
-            if matches!(location, Location::Query { .. }) && !valid_name(field.wire_name()) {
+            if field.name().is_empty() {
                 continue;
             }
             let mut name = field.name().camel();

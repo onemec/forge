@@ -124,7 +124,11 @@ mod tests {
     use std::fs;
     use std::path::{Path, PathBuf};
 
-    use super::RUNTIME;
+    use std::collections::BTreeMap;
+
+    use forge::{Forge, Plugin};
+
+    use super::{Generator, RUNTIME};
 
     /// Every source of the runtime library is embedded.
     #[test]
@@ -149,5 +153,121 @@ mod tests {
         paths.sort();
         let embedded: Vec<&str> = RUNTIME.iter().map(|&(path, _)| path).collect();
         assert_eq!(paths, embedded);
+    }
+
+    fn generate(paths: &str) -> BTreeMap<String, String> {
+        let doc = format!(
+            r#"{{
+              "openapi": "3.0.3",
+              "info": {{"title": "t", "version": "1"}},
+              "paths": {paths}
+            }}"#
+        );
+        let forge: Forge = serde_json::from_str(&doc).unwrap();
+        Generator
+            .generate(&forge)
+            .unwrap()
+            .map(|file| {
+                let content = forge::File::content(&file).unwrap();
+                let content = String::from_utf8(content.into_owned()).unwrap();
+                (forge::File::path(&file).to_owned(), content)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn special_char_query_and_header_params() {
+        let files = generate(
+            r#"{
+              "/projects/{id}": {
+                "patch": {
+                  "x-forge-group-name": "projects",
+                  "x-forge-method-name": "update",
+                  "parameters": [
+                    {"name": "id", "in": "path", "required": true, "schema": {"type": "string"}},
+                    {"name": "filter[status]", "in": "query", "schema": {"type": "string"}},
+                    {"name": "---", "in": "query", "schema": {"type": "string"}},
+                    {"name": "X-Idempotency-Key", "in": "header", "required": true, "schema": {"type": "string"}}
+                  ],
+                  "requestBody": {"content": {"application/json": {"schema": {
+                    "type": "object",
+                    "properties": {"note": {"type": "string"}}
+                  }}}},
+                  "responses": {"200": {"description": "ok"}}
+                }
+              },
+              "/notes": {
+                "post": {
+                  "x-forge-group-name": "projects",
+                  "x-forge-method-name": "createNote",
+                  "parameters": [
+                    {"name": "X-Trace-Id", "in": "header", "schema": {"type": "string"}}
+                  ],
+                  "requestBody": {"content": {"application/json": {"schema": {
+                    "type": "object",
+                    "properties": {"text": {"type": "string"}}
+                  }}}},
+                  "responses": {"200": {"description": "ok"}}
+                }
+              },
+              "/collide": {
+                "get": {
+                  "x-forge-group-name": "projects",
+                  "x-forge-method-name": "collide",
+                  "parameters": [
+                    {"name": "token", "in": "query", "schema": {"type": "string"}},
+                    {"name": "token", "in": "header", "schema": {"type": "string"}}
+                  ],
+                  "responses": {"200": {"description": "ok"}}
+                }
+              }
+            }"#,
+        );
+        let client = &files["projects/client.ts"];
+
+        // Special-character query param and header param appear on UpdateRequest and UpdateOperation.
+        // Empty-name query param `---` is omitted.
+        assert!(
+            client.contains(
+                "export interface UpdateRequest {\n  id: string;\n  filterStatus?: string;\n  xIdempotencyKey: string;\n  note?: string;\n}"
+            ),
+            "{client}"
+        );
+        assert!(
+            client.contains(r#"query: { filterStatus: "filter[status]" },"#),
+            "{client}"
+        );
+        assert!(!client.contains("\"---\""), "{client}");
+        assert!(
+            client.contains(r#"headers: { xIdempotencyKey: "X-Idempotency-Key" },"#),
+            "{client}"
+        );
+        // Required header makes request non-optional.
+        assert!(
+            client.contains("update(request: UpdateRequest, options?: RequestOptions)"),
+            "{client}"
+        );
+
+        // Header-only parameter with an object body keeps the body flat.
+        assert!(
+            client.contains("export interface CreateNoteRequest {\n  xTraceId?: string;\n  text?: string;\n}"),
+            "{client}"
+        );
+        assert!(
+            client.contains(
+                "const CreateNoteOperation: Operation = {\n  method: \"POST\",\n  route: \"/notes\",\n  headers: { xTraceId: \"X-Trace-Id\" },\n  body: \"flat\",\n};"
+            ),
+            "{client}"
+        );
+
+        // Header param colliding with query param gets a `$` suffix.
+        assert!(
+            client.contains("export interface CollideRequest {\n  token?: string;\n  token$?: string;\n}"),
+            "{client}"
+        );
+        assert!(
+            client.contains(r#"query: { token: "token" },"#) && client.contains(r#"headers: { token$: "token" },"#),
+            "{client}"
+        );
     }
 }
