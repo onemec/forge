@@ -1,0 +1,493 @@
+# Core conformance cases covering every method and pattern in conformance/RFC.md.
+
+- name: root method sends bearer token and decodes response
+  call:
+    group: ""
+    method: health
+  exchange:
+    expect:
+      method: GET
+      path: /health
+      headers:
+        authorization: Bearer conformance-token
+    respond:
+      status: 200
+      body: { status: ok }
+  result:
+    kind: response
+    value: { status: ok }
+
+- name: an object body is sent in wire names
+  variables: { orgId: o1 }
+  call:
+    group: projects
+    method: create
+    body: { displayName: Demo }
+  exchange:
+    expect:
+      method: POST
+      path: /orgs/o1/projects
+      headers: { content-type: application/json }
+      body: { display_name: Demo }
+    respond:
+      status: 201
+      body: { id: p1, display_name: Demo }
+  result:
+    kind: response
+    value: { id: p1, displayName: Demo }
+
+- name: tagged datetime, date, int64 and bytes round-trip
+  variables: { orgId: o1 }
+  call:
+    group: projects
+    method: create
+    body:
+      displayName: Metrics
+      createdAt: { "$datetime": "2024-03-01T12:00:00+02:00" }
+      launchDate: { "$date": "2024-03-01" }
+      quotaBytes: { "$int64": "9007199254740993" }
+      checksum: { "$bytes": "aGVsbG8=" }
+  exchange:
+    expect:
+      method: POST
+      path: /orgs/o1/projects
+      headers: { content-type: application/json }
+      body:
+        display_name: Metrics
+        created_at: "2024-03-01T10:00:00Z"
+        launch_date: "2024-03-01"
+        quota_bytes: 9007199254740993
+        checksum: "aGVsbG8="
+    respond:
+      status: 201
+      body:
+        id: p2
+        display_name: Metrics
+        created_at: "2024-03-01T10:00:00Z"
+        launch_date: "2024-03-01"
+        quota_bytes: 9007199254740993
+        checksum: "aGVsbG8="
+  result:
+    kind: response
+    value:
+      id: p2
+      displayName: Metrics
+      createdAt: { "$datetime": "2024-03-01T10:00:00Z" }
+      launchDate: { "$date": "2024-03-01" }
+      quotaBytes: { "$int64": "9007199254740993" }
+      checksum: { "$bytes": "aGVsbG8=" }
+
+- name: datetime compares by instant across offsets
+  variables: { orgId: o1 }
+  call:
+    group: projects
+    method: get
+    path: { projectId: p2 }
+  exchange:
+    expect:
+      method: GET
+      path: /orgs/o1/projects/p2
+    respond:
+      status: 200
+      body:
+        id: p2
+        display_name: Offsets
+        created_at: "2024-03-01T12:00:00+02:00"
+  result:
+    kind: response
+    value:
+      id: p2
+      displayName: Offsets
+      createdAt: { "$datetime": "2024-03-01T10:00:00Z" }
+
+- name: path parameters are URL-escaped
+  variables: { orgId: o1 }
+  call:
+    group: projects
+    method: get
+    path: { projectId: "proj/a b" }
+  exchange:
+    expect:
+      method: GET
+      path: /orgs/o1/projects/proj%2Fa%20b
+    respond:
+      status: 200
+      body: { id: "proj/a b", display_name: Escaped }
+  result:
+    kind: response
+    value: { id: "proj/a b", displayName: Escaped }
+
+- name: SDK variable populates path when call path omits it
+  variables: { orgId: org-var }
+  call:
+    group: projects
+    method: get
+    path: { projectId: p1 }
+  exchange:
+    expect:
+      method: GET
+      path: /orgs/org-var/projects/p1
+    respond:
+      status: 200
+      body: { id: p1, display_name: FromVar }
+  result:
+    kind: response
+    value: { id: p1, displayName: FromVar }
+
+- name: call path parameter overrides SDK variable
+  variables: { orgId: org-var }
+  call:
+    group: projects
+    method: get
+    path: { orgId: org-call, projectId: p1 }
+  exchange:
+    expect:
+      method: GET
+      path: /orgs/org-call/projects/p1
+    respond:
+      status: 200
+      body: { id: p1, display_name: FromCall }
+  result:
+    kind: response
+    value: { id: p1, displayName: FromCall }
+
+- name: unknown response properties are preserved
+  variables: { orgId: o1 }
+  call:
+    group: projects
+    method: get
+    path: { projectId: p1 }
+  exchange:
+    expect:
+      method: GET
+      path: /orgs/o1/projects/p1
+    respond:
+      status: 200
+      body:
+        id: p1
+        display_name: Extra
+        extra_field: kept
+  result:
+    kind: response
+    value:
+      id: p1
+      displayName: Extra
+      extra_field: kept
+
+- name: declared 404 error is decoded into api result
+  variables: { orgId: o1 }
+  call:
+    group: projects
+    method: get
+    path: { projectId: missing }
+  exchange:
+    expect:
+      method: GET
+      path: /orgs/o1/projects/missing
+    respond:
+      status: 404
+      body:
+        code: NOT_FOUND
+        message: Project not found
+        resource_id: missing
+  result:
+    kind: api
+    status: 404
+    message: Project not found
+    details:
+      code: NOT_FOUND
+      message: Project not found
+      resourceId: missing
+
+- name: error declared for a 4XX range is decoded
+  variables: { orgId: o1 }
+  call:
+    group: projects
+    method: get
+    path: { projectId: bad }
+  exchange:
+    expect:
+      method: GET
+      path: /orgs/o1/projects/bad
+    respond:
+      status: 422
+      body:
+        code: INVALID
+        message: Invalid project id
+        request_id: req-9
+  result:
+    kind: api
+    status: 422
+    message: Invalid project id
+    details:
+      code: INVALID
+      message: Invalid project id
+      requestId: req-9
+
+- name: an undeclared status keeps its body as text
+  variables: { orgId: o1 }
+  call:
+    group: projects
+    method: get
+    path: { projectId: boom }
+  exchange:
+    expect:
+      method: GET
+      path: /orgs/o1/projects/boom
+    respond:
+      status: 502
+      text: bad gateway
+  result:
+    kind: api
+    status: 502
+    details: bad gateway
+
+- name: repeated query parameter preserves order and collides cleanly with body property
+  variables: { orgId: o1 }
+  call:
+    group: projects
+    method: update
+    path: { projectId: p1 }
+    query:
+      tag: [alpha, beta]
+      mode: fast
+    body:
+      displayName: Renamed
+      mode: body-mode
+  exchange:
+    expect:
+      method: PATCH
+      path: /orgs/o1/projects/p1
+      query:
+        tag: [alpha, beta]
+        mode: fast
+      headers: { content-type: application/json }
+      body:
+        display_name: Renamed
+        mode: body-mode
+    respond:
+      status: 200
+      body:
+        id: p1
+        display_name: Renamed
+        mode: body-mode
+  result:
+    kind: response
+    value:
+      id: p1
+      displayName: Renamed
+      mode: body-mode
+
+- name: special-character query parameter is sent on the wire
+  variables: { orgId: o1 }
+  call:
+    group: projects
+    method: update
+    path: { projectId: p1 }
+    query:
+      filterStatus: active
+    body:
+      note: filtering
+  exchange:
+    expect:
+      method: PATCH
+      path: /orgs/o1/projects/p1
+      query:
+        "filter[status]": active
+      headers: { content-type: application/json }
+      body:
+        note: filtering
+    respond:
+      status: 200
+      body:
+        id: p1
+        display_name: Filtered
+        note: filtering
+  result:
+    kind: response
+    value:
+      id: p1
+      displayName: Filtered
+      note: filtering
+
+- name: header parameter is sent on the wire
+  variables: { orgId: o1 }
+  call:
+    group: projects
+    method: update
+    path: { projectId: p1 }
+    headers:
+      idempotencyKey: idem-123
+    body:
+      note: idempotent
+  exchange:
+    expect:
+      method: PATCH
+      path: /orgs/o1/projects/p1
+      headers:
+        content-type: application/json
+        X-Idempotency-Key: idem-123
+      body:
+        note: idempotent
+    respond:
+      status: 200
+      body:
+        id: p1
+        display_name: Idempotent
+        note: idempotent
+  result:
+    kind: response
+    value:
+      id: p1
+      displayName: Idempotent
+      note: idempotent
+
+- name: 204 response with no body returns no value
+  variables: { orgId: o1 }
+  call:
+    group: projects
+    method: delete
+    path: { projectId: p1 }
+  exchange:
+    expect:
+      method: DELETE
+      path: /orgs/o1/projects/p1
+    respond:
+      status: 204
+  result:
+    kind: response
+
+- name: method sharing name with subgroup can be called
+  variables: { orgId: o1 }
+  call:
+    group: projects
+    method: archive
+    path: { projectId: p1 }
+  exchange:
+    expect:
+      method: POST
+      path: /orgs/o1/projects/p1/archive
+    respond:
+      status: 200
+      body: { id: p1, archived: true }
+  result:
+    kind: response
+    value: { id: p1, archived: true }
+
+- name: subgroup method on a callable method can be called
+  variables: { orgId: o1 }
+  call:
+    group: projects.archive
+    method: restore
+    path: { projectId: p1 }
+  exchange:
+    expect:
+      method: POST
+      path: /orgs/o1/projects/p1/archive/restore
+    respond:
+      status: 200
+      body: { id: p1, archived: false }
+  result:
+    kind: response
+    value: { id: p1, archived: false }
+
+- name: nested group array body handles 200 response shape
+  variables: { orgId: o1 }
+  call:
+    group: projects.members
+    method: replace
+    path: { projectId: p1 }
+    body:
+      - { userId: u1, role: owner }
+      - { userId: u2, role: editor }
+  exchange:
+    expect:
+      method: PUT
+      path: /orgs/o1/projects/p1/members
+      headers: { content-type: application/json }
+      body:
+        - { user_id: u1, role: owner }
+        - { user_id: u2, role: editor }
+    respond:
+      status: 200
+      body: { updated_count: 2 }
+  result:
+    kind: response
+    value: { updatedCount: 2 }
+
+- name: nested group array body handles 201 response shape
+  variables: { orgId: o1 }
+  call:
+    group: projects.members
+    method: replace
+    path: { projectId: p1 }
+    body:
+      - { userId: u3, role: viewer }
+  exchange:
+    expect:
+      method: PUT
+      path: /orgs/o1/projects/p1/members
+      headers: { content-type: application/json }
+      body:
+        - { user_id: u3, role: viewer }
+    respond:
+      status: 201
+      body: { created_count: 1, member_ids: [u3] }
+  result:
+    kind: response
+    value: { createdCount: 1, memberIds: [u3] }
+
+- name: kebab-case group and acronym method handle rich schemas
+  call:
+    group: dnsRecords
+    method: getById
+    path: { zoneId: z1, recordId: r1 }
+    body:
+      includeTree: true
+      filterTags: { env: prod }
+      targetHint: 42
+  exchange:
+    expect:
+      method: POST
+      path: /zones/z1/dns-records/r1
+      headers: { content-type: application/json }
+      body:
+        include_tree: true
+        filter_tags: { env: prod }
+        target_hint: 42
+    respond:
+      status: 200
+      body:
+        id: r1
+        name: example.com
+        record_type: A
+        ttl: 300
+        priority: 1.5
+        proxied: true
+        comment: null
+        tags: { env: prod }
+        target: { kind: ip, address: "192.0.2.1" }
+        tree:
+          label: root
+          next:
+            label: leaf
+            next: null
+        fallback: backup.example.com
+  result:
+    kind: response
+    value:
+      id: r1
+      name: example.com
+      recordType: A
+      ttl: 300
+      priority: 1.5
+      proxied: true
+      comment: null
+      tags: { env: prod }
+      target: { kind: ip, address: "192.0.2.1" }
+      tree:
+        label: root
+        next:
+          label: leaf
+          next: null
+      fallback: backup.example.com
