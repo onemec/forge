@@ -207,7 +207,12 @@ fn generate(args: GenerateArgs) -> Result<(), Err> {
     let spec = input.as_path();
     let out = args.out.as_path();
     match args.target {
-        Target::Ts => run_plugin(&ts::Generator, spec, out),
+        Target::Ts => {
+            let forge = read(spec)?;
+            let files = ts::Generator.generate(&forge)?;
+            warn_skipped_ts(&forge);
+            forge::write(out, files)
+        }
         Target::Capnweb => run_plugin(&capnweb::Generator, spec, out),
         Target::Mcp => run_plugin(&mcp::Generator, spec, out),
         #[cfg(feature = "wasm")]
@@ -218,6 +223,37 @@ fn generate(args: GenerateArgs) -> Result<(), Err> {
             let (plugin, forge) = (plugin?, forge?);
             forge::write(out, plugin.generate(&forge)?)
         }
+    }
+}
+
+/// Emits a warning for each method the TypeScript target omits because it is
+/// not JSON, and a summary warning when every method was skipped.
+fn warn_skipped_ts(forge: &Forge) {
+    let mut total = 0usize;
+    let mut skipped = 0usize;
+    for group in forge.groups() {
+        let group_path = ts::path(group);
+        for m in group.methods() {
+            total += 1;
+            if let Some(reason) = ts::client::skip_reason(m) {
+                skipped += 1;
+                let name = ts::client::method_name(m);
+                let qualified = if group_path.is_empty() {
+                    name
+                } else {
+                    format!("{group_path}.{name}")
+                };
+                log::warn!(
+                    "ts: skipping {qualified} ({} {}): non-JSON {reason}",
+                    m.http_method().as_str(),
+                    m.path(),
+                );
+            }
+        }
+    }
+    if total > 0 && skipped == total {
+        let ops = if total == 1 { "operation" } else { "operations" };
+        log::warn!("ts: skipped all {total} {ops}; generated SDK has no methods");
     }
 }
 

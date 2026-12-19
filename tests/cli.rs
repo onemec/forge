@@ -431,3 +431,131 @@ fn a_file_with_another_extension_is_an_error() {
         "{err}"
     );
 }
+
+#[test]
+fn ts_warns_once_per_skipped_non_json_operation() {
+    let spec = r#"{
+      "openapi": "3.0.3",
+      "info": {"title": "t", "version": "1"},
+      "paths": {
+        "/items": {
+          "get": {
+            "operationId": "items.list",
+            "responses": {
+              "200": {
+                "description": "ok",
+                "content": {"application/json": {"schema": {"type": "array", "items": {"type": "string"}}}}
+              }
+            }
+          }
+        },
+        "/events": {
+          "get": {
+            "operationId": "items.stream",
+            "responses": {
+              "200": {"description": "ok", "content": {"text/event-stream": {"schema": {"type": "string"}}}}
+            }
+          }
+        },
+        "/upload": {
+          "post": {
+            "operationId": "items.upload",
+            "requestBody": {"content": {"multipart/form-data": {"schema": {"type": "object"}}}},
+            "responses": {"200": {"description": "ok"}}
+          }
+        }
+      }
+    }"#;
+    let out = dir("ts-skip-warn");
+    let result = generate(
+        &["--input", "-", "--target", "ts", "--out", out.to_str().unwrap()],
+        spec,
+    );
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    let stderr = String::from_utf8(result.stderr).unwrap();
+    let lines: Vec<&str> = stderr.lines().collect();
+    assert_eq!(
+        lines,
+        vec![
+            "warn: ts: skipping items.stream (GET /events): non-JSON 200 response (text/event-stream)",
+            "warn: ts: skipping items.upload (POST /upload): non-JSON request body (multipart/form-data)",
+        ],
+        "{stderr}"
+    );
+
+    let quiet = generate(
+        &[
+            "--log-level",
+            "error",
+            "--input",
+            "-",
+            "--target",
+            "ts",
+            "--out",
+            out.to_str().unwrap(),
+        ],
+        spec,
+    );
+    assert!(quiet.status.success(), "{}", String::from_utf8_lossy(&quiet.stderr));
+    assert!(quiet.stderr.is_empty(), "{}", String::from_utf8_lossy(&quiet.stderr));
+}
+
+#[test]
+fn ts_warns_when_all_operations_are_skipped() {
+    let spec = r#"{
+      "openapi": "3.0.3",
+      "info": {"title": "t", "version": "1"},
+      "paths": {
+        "/events": {
+          "get": {
+            "operationId": "stream",
+            "responses": {
+              "200": {"description": "ok", "content": {"text/event-stream": {"schema": {"type": "string"}}}}
+            }
+          }
+        }
+      }
+    }"#;
+    let out = dir("ts-skip-all");
+    let result = generate(
+        &["--input", "-", "--target", "ts", "--out", out.to_str().unwrap()],
+        spec,
+    );
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    let stderr = String::from_utf8(result.stderr).unwrap();
+    let lines: Vec<&str> = stderr.lines().collect();
+    assert_eq!(
+        lines,
+        vec![
+            "warn: ts: skipping stream (GET /events): non-JSON 200 response (text/event-stream)",
+            "warn: ts: skipped all 1 operation; generated SDK has no methods",
+        ],
+        "{stderr}"
+    );
+}
+
+#[test]
+fn ts_json_operations_stay_silent_on_stderr() {
+    let spec = r#"{
+      "openapi": "3.0.3",
+      "info": {"title": "t", "version": "1"},
+      "paths": {
+        "/items": {
+          "post": {
+            "operationId": "items.create",
+            "requestBody": {"content": {"application/json": {"schema": {"type": "object"}}}},
+            "responses": {
+              "200": {"description": "ok", "content": {"application/json": {"schema": {"type": "object"}}}}
+            }
+          }
+        }
+      }
+    }"#;
+    let out = dir("ts-json-silent");
+    let result = generate(
+        &["--input", "-", "--target", "ts", "--out", out.to_str().unwrap()],
+        spec,
+    );
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    assert!(result.stderr.is_empty(), "{}", String::from_utf8_lossy(&result.stderr));
+}

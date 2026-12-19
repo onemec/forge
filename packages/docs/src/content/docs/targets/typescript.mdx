@@ -168,7 +168,7 @@ Forge overwrites `_/hooks/envelope.ts` on every run, so copy a customized hook b
 
 ## Limitations
 
-The TypeScript SDK supports JSON payloads only. If a method's request body or any of its success responses declares content without a JSON media type (such as a `multipart/form-data` upload, a binary download, or mixed JSON and non-JSON success responses), Forge omits that method while generating the rest of the group normally.
+The TypeScript SDK supports JSON payloads only. If a method's request body or any of its success responses declares content without a JSON media type (such as a `multipart/form-data` upload, a binary download, or mixed JSON and non-JSON success responses), Forge omits that method, logs a warning on standard error (pass `--log-level error` to silence it), and generates the rest of the group normally.
 
 ## Requirements
 
