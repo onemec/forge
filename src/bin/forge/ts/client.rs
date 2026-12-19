@@ -500,11 +500,125 @@ pub(crate) fn method_doc(m: Method<'_>) -> String {
 /// success response, has content, and none of it is JSON
 /// (specs/13-non-json-operations.md).
 pub(crate) fn skipped(m: Method<'_>) -> bool {
+    skip_reason(m).is_some()
+}
+
+/// Returns why `m` is left out of the SDK, or `None` when it is generated
+/// (specs/13-non-json-operations.md).
+pub(crate) fn skip_reason(m: Method<'_>) -> Option<String> {
+    let mut reasons = Vec::new();
     if let Some(body) = m.body()
         && body.json().is_none()
         && body.contents().len() > 0
     {
-        return true;
+        reasons.push(format!("request body ({})", media_types(body.contents())));
     }
-    m.responses().any(|r| r.json().is_none() && r.contents().len() > 0)
+    for response in m.responses() {
+        if response.json().is_none() && response.contents().len() > 0 {
+            reasons.push(format!(
+                "{} response ({})",
+                response.status(),
+                media_types(response.contents())
+            ));
+        }
+    }
+    (!reasons.is_empty()).then(|| reasons.join("; "))
+}
+
+fn media_types<'f>(contents: impl ExactSizeIterator<Item = forge::Content<'f>>) -> String {
+    contents
+        .map(|content| content.media_type())
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+#[cfg(test)]
+mod tests {
+    use forge::Forge;
+
+    use super::{skip_reason, skipped};
+
+    #[test]
+    fn skip_reason_covers_body_response_both_and_json() {
+        let spec = r#"{
+          "openapi": "3.0.3",
+          "info": {"title": "t", "version": "1"},
+          "paths": {
+            "/json": {
+              "post": {
+                "operationId": "api.json",
+                "requestBody": {"content": {"application/json": {"schema": {"type": "string"}}}},
+                "responses": {
+                  "200": {"description": "ok", "content": {"application/json": {"schema": {"type": "string"}}}}
+                }
+              }
+            },
+            "/upload": {
+              "post": {
+                "operationId": "api.upload",
+                "requestBody": {"content": {"multipart/form-data": {"schema": {"type": "object"}}}},
+                "responses": {"200": {"description": "ok"}}
+              }
+            },
+            "/events": {
+              "get": {
+                "operationId": "api.events",
+                "responses": {
+                  "200": {"description": "ok", "content": {"text/event-stream": {"schema": {"type": "string"}}}}
+                }
+              }
+            },
+            "/both": {
+              "post": {
+                "operationId": "api.both",
+                "requestBody": {"content": {"application/octet-stream": {"schema": {"type": "string"}}}},
+                "responses": {
+                  "201": {"description": "ok", "content": {"application/pdf": {"schema": {"type": "string"}}}}
+                }
+              }
+            },
+            "/mixed-body": {
+              "post": {
+                "operationId": "api.mixedBody",
+                "requestBody": {
+                  "content": {
+                    "application/json": {"schema": {"type": "string"}},
+                    "multipart/form-data": {"schema": {"type": "object"}}
+                  }
+                },
+                "responses": {"200": {"description": "ok"}}
+              }
+            }
+          }
+        }"#;
+        let forge: Forge = serde_json::from_str(spec).unwrap();
+        let results: Vec<(String, bool, Option<String>)> = forge
+            .groups()
+            .flat_map(|g| g.methods())
+            .map(|m| (m.name().camel(), skipped(m), skip_reason(m)))
+            .collect();
+
+        assert_eq!(
+            results,
+            vec![
+                (
+                    "both".to_owned(),
+                    true,
+                    Some("request body (application/octet-stream); 201 response (application/pdf)".to_owned()),
+                ),
+                (
+                    "events".to_owned(),
+                    true,
+                    Some("200 response (text/event-stream)".to_owned()),
+                ),
+                ("json".to_owned(), false, None),
+                ("mixedBody".to_owned(), false, None),
+                (
+                    "upload".to_owned(),
+                    true,
+                    Some("request body (multipart/form-data)".to_owned()),
+                ),
+            ]
+        );
+    }
 }
