@@ -299,6 +299,41 @@ describe('Transport headers', () => {
     assert.equal(headers.get('x-b'), 'call');
   });
 
+  test('sends declared header parameters and lets call headers override them', async () => {
+    const { fetch, calls } = fake(json({}));
+    await client(fetch, {
+      headers: { 'x-idempotency-key': 'client-key', 'x-keep': 'client' },
+    }).send(
+      {
+        method: 'POST',
+        route: '/things',
+        headers: {
+          idempotencyKey: 'X-Idempotency-Key',
+          tags: 'X-Tags',
+          missing: 'X-Missing',
+          none: 'X-None',
+          overrideMe: 'X-Override',
+        },
+      },
+      {
+        idempotencyKey: 'req-key',
+        tags: ['a', 'b'],
+        none: null,
+        overrideMe: 'req',
+      },
+      {
+        headers: { 'X-Override': 'call' },
+      },
+    );
+    const headers = calls[0]!.headers;
+    assert.equal(headers.get('x-idempotency-key'), 'req-key');
+    assert.equal(headers.get('x-tags'), 'a,b');
+    assert.equal(headers.get('x-keep'), 'client');
+    assert.equal(headers.get('x-override'), 'call');
+    assert.equal(headers.has('x-missing'), false);
+    assert.equal(headers.has('x-none'), false);
+  });
+
   test('passes the method and signal', async () => {
     const { fetch, calls } = fake(json({}), json({}));
     const controller = new AbortController();
@@ -320,12 +355,14 @@ describe('Transport body', () => {
         method: 'POST',
         route: '/items/{id}',
         query: { dryRun: 'dry_run' },
+        headers: { idempotencyKey: 'X-Idempotency-Key' },
         body: 'flat',
       },
-      { id: 1, dryRun: true, name: 'n', tags: ['a'], note: null },
+      { id: 1, dryRun: true, idempotencyKey: 'idem-1', name: 'n', tags: ['a'], note: null },
       undefined,
     );
     assert.equal(calls[0]?.headers.get('content-type'), 'application/json');
+    assert.equal(calls[0]?.headers.get('x-idempotency-key'), 'idem-1');
     assert.equal(calls[0]?.body, '{"name":"n","tags":["a"],"note":null}');
     assert.equal(calls[0]?.url.search, '?dry_run=true');
   });

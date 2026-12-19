@@ -98,6 +98,10 @@ export interface Operation {
    */
   joined?: readonly string[];
   /**
+   * The wire names of the header parameters, by field.
+   */
+  headers?: { readonly [field: string]: string };
+  /**
    * Where the body is: the fields of the request that are not parameters
    * ("flat"), or its `body` field ("nested"). No body when absent.
    */
@@ -136,6 +140,9 @@ function paramsOf(operation: Operation): Set<string> {
   let fields = paramFields.get(operation);
   if (fields === undefined) {
     fields = new Set(Object.keys(operation.query ?? {}));
+    for (const field of Object.keys(operation.headers ?? {})) {
+      fields.add(field);
+    }
     for (const [, field] of operation.route.matchAll(/\{([^}]+)\}/g)) {
       fields.add(field!);
     }
@@ -271,6 +278,13 @@ export class Transport {
     new Headers(this.#options.headers).forEach((value, key) => {
       headers.set(key, value);
     });
+    for (const [field, wire] of Object.entries(operation.headers ?? {})) {
+      const value = request[field];
+      if (value === undefined || value === null) {
+        continue;
+      }
+      headers.set(wire, Array.isArray(value) ? value.map(toParam).join(',') : toParam(value));
+    }
     new Headers(options?.headers).forEach((value, key) => {
       headers.set(key, value);
     });
